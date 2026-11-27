@@ -163,18 +163,19 @@ function PositionsTable({ positions, onClose }) {
   if (!positions.length) return <div className="empty">Belum ada posisi terbuka. Bot akan membeli otomatis saat skor ≥ threshold BUY.</div>
   return (
     <table>
-      <thead><tr><th>Pair</th><th>Qty</th><th>Entry</th><th>Harga</th><th>Stop Loss</th><th>Take Profit</th><th>Nilai</th><th>P&L</th><th>Alasan</th><th /></tr></thead>
+      <thead><tr><th>Pair</th><th>Qty</th><th>Entry</th><th>Harga</th><th>Stop Loss</th><th>TP1 (kecil)</th><th>TP Akhir</th><th>Nilai</th><th>P&L</th><th>Alasan</th><th /></tr></thead>
       <tbody>
         {positions.map((p) => {
           const prog = Math.max(0, Math.min(100, ((p.price - p.sl) / (p.tp - p.sl)) * 100))
           return (
             <tr key={p.symbol}>
               <td className="bold">{p.symbol}</td>
-              <td className="mono">{fmtNum(p.qty, 6)}</td>
+              <td className="mono">{fmtNum(p.qty, 6)}{p.tp1_hit && <span className="tag">sisa</span>}</td>
               <td className="mono">{fmtPrice(p.entry)}</td>
               <td className="mono">{fmtPrice(p.price)}</td>
-              <td className="mono down">{fmtPrice(p.sl)}{p.sl > p.initial_sl && <span className="tag">trail</span>}</td>
-              <td className="mono up">{fmtPrice(p.tp)}</td>
+              <td className="mono down">{fmtPrice(p.sl)}{p.sl >= p.entry ? <span className="tag green">aman</span> : p.sl > p.initial_sl && <span className="tag">trail</span>}</td>
+              <td className="mono up">{p.tp1 && p.tp1 < p.tp ? <>{p.tp1_hit ? '✅ ' : ''}{fmtPrice(p.tp1)}<div className="small muted">{fmtPct((p.tp1 / p.entry - 1) * 100)}</div></> : '—'}</td>
+              <td className="mono up">{fmtPrice(p.tp)}<div className="small muted">{fmtPct((p.tp / p.entry - 1) * 100)}</div></td>
               <td className="mono">{fmtUsd(p.value)}</td>
               <td className={`mono ${cls(p.pnl)}`}>{fmtUsd(p.pnl, true)}<div className="small">{fmtPct(p.pnl_pct)}</div>
                 <div className="sltp"><div style={{ width: `${prog}%` }} /></div></td>
@@ -202,7 +203,7 @@ function TradesTable({ trades }) {
             <td className="mono">{fmtPrice(t.exit)}</td>
             <td className={`mono ${cls(t.pnl)}`}>{fmtUsd(t.pnl, true)} <span className="small">({fmtPct(t.pnl_pct)})</span></td>
             <td className="small muted">{t.entry_reason}</td>
-            <td className="small">{t.exit_reason}</td>
+            <td className="small">{t.exit_reason}{t.partial && <span className="tag green">partial</span>}</td>
           </tr>
         ))}
       </tbody>
@@ -233,15 +234,23 @@ const FIELDS = [
     ['sell_threshold', 'Threshold SELL (skor)', 'number'],
     ['cooldown_bars', 'Cooldown setelah trade (candle)', 'number'],
   ]],
+  ['Ambil Untung', [
+    ['tp1_atr_mult', 'TP1 untung kecil (x ATR, 0 = off)', 'number'],
+    ['partial_tp_pct', 'Porsi dijual di TP1 (0.5 = 50%)', 'number'],
+    ['atr_tp_mult', 'TP akhir sisa posisi (x ATR)', 'number'],
+    ['min_profit_pct', 'Untung bersih minimal (0.004 = 0.4%)', 'number'],
+    ['break_even', 'Break-even otomatis', 'bool'],
+    ['be_trigger', 'Aktivasi break-even (x ATR profit)', 'number'],
+    ['trailing', 'Trailing stop', 'bool'],
+    ['trail_activation', 'Aktivasi trailing (x ATR profit)', 'number'],
+    ['trail_atr_mult', 'Jarak trailing (x ATR)', 'number'],
+    ['max_hold_bars', 'Time exit bila untung (candle, 0 = off)', 'number'],
+  ]],
   ['Manajemen Risiko', [
     ['risk_per_trade', 'Risiko per trade (0.01 = 1%)', 'number'],
     ['max_position_pct', 'Maks nilai posisi (0.25 = 25%)', 'number'],
     ['max_open_positions', 'Maks posisi terbuka', 'number'],
     ['atr_sl_mult', 'Stop loss (x ATR)', 'number'],
-    ['atr_tp_mult', 'Take profit (x ATR)', 'number'],
-    ['trailing', 'Trailing stop', 'bool'],
-    ['trail_activation', 'Aktivasi trailing (x ATR profit)', 'number'],
-    ['trail_atr_mult', 'Jarak trailing (x ATR)', 'number'],
     ['daily_loss_limit', 'Batas rugi harian (0.05 = 5%)', 'number'],
   ]],
   ['Simulasi Eksekusi', [
@@ -250,11 +259,18 @@ const FIELDS = [
   ]],
 ]
 
-function SettingsModal({ settings, onClose, toast }) {
+function SettingsModal({ settings, presets, onClose, toast }) {
   const [form, setForm] = useState({ ...settings, symbols: settings.symbols.join(', ') })
+  const applyPreset = async (name) => {
+    try {
+      const s = await api('/api/settings', 'PUT', { profile: name })
+      setForm({ ...s, symbols: s.symbols.join(', ') })
+      toast(`Profil ${name} diterapkan`, 'success')
+    } catch (e) { toast(e.message, 'error') }
+  }
   const save = async () => {
     try {
-      await api('/api/settings', 'PUT', form)
+      await api('/api/settings', 'PUT', { ...form, profile: 'custom' })
       toast('Pengaturan disimpan', 'success')
       onClose()
     } catch (e) { toast(e.message, 'error') }
@@ -264,6 +280,14 @@ function SettingsModal({ settings, onClose, toast }) {
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="card-head"><h3>⚙️ Pengaturan Strategi</h3><button className="btn ghost sm" onClick={onClose}>✕</button></div>
         <div className="modal-body">
+          <div className="section-title">Profil Cepat</div>
+          <div className="presets">
+            {Object.entries(presets || {}).map(([k, label]) => (
+              <button key={k} className={`preset ${form.profile === k ? 'active' : ''}`} onClick={() => applyPreset(k)}>
+                <b>{k === 'scalping' ? '⚡ ' : '🌊 '}{k}</b><span>{label.split('—')[1]}</span>
+              </button>
+            ))}
+          </div>
           {FIELDS.map(([group, fields]) => (
             <div key={group} className="form-group">
               <div className="section-title">{group}</div>
@@ -371,6 +395,7 @@ export default function App() {
         </div>
         <div className="header-right">
           <span className="pill paper">PAPER TRADING</span>
+          <span className="pill">{state.settings.profile === 'scalping' ? '⚡ Scalping' : state.settings.profile === 'swing' ? '🌊 Swing' : '🛠 Custom'}</span>
           <span className={`pill ${state.simulated ? 'warn' : 'ok'}`}>{state.simulated ? '● Data Simulasi' : '● Binance Live'}</span>
           <span className={`pill ${connected ? 'ok' : 'err'}`}>{connected ? 'Terhubung' : 'Terputus'}</span>
           {state.halted && <span className="pill err">Batas rugi harian</span>}
@@ -438,7 +463,7 @@ export default function App() {
         </>
       )}
       <footer className="muted tiny">⚠ Simulasi paper trading untuk edukasi — bukan nasihat keuangan. Performa masa lalu tidak menjamin hasil masa depan.</footer>
-      {showSettings && <SettingsModal settings={state.settings} onClose={() => setShowSettings(false)} toast={toast} />}
+      {showSettings && <SettingsModal settings={state.settings} presets={state.presets} onClose={() => setShowSettings(false)} toast={toast} />}
       {toastView}
     </div>
   )

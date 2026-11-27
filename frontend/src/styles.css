@@ -144,6 +144,11 @@ th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 600; t
 td { padding: 9px 8px; border-bottom: 1px solid rgba(255,255,255,.04); white-space: nowrap; }
 tr:hover td { background: rgba(255,255,255,.02); }
 .tag { font-size: 9px; background: rgba(245,184,75,.2); color: var(--yellow); padding: 1px 5px; border-radius: 4px; margin-left: 5px; }
+.tag.green { background: rgba(22,199,132,.18); color: var(--green); }
+.presets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.preset { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: #0d111b; color: var(--text); text-transform: capitalize; }
+.preset span { color: var(--muted); font-size: 12px; text-transform: none; }
+.preset.active { border-color: var(--accent); background: rgba(124,108,255,.12); }
 .sltp { height: 3px; width: 70px; background: linear-gradient(90deg, var(--red), var(--muted), var(--green)); border-radius: 2px; position: relative; margin-top: 4px; opacity: .6; }
 .sltp > div { position: absolute; top: -2px; height: 7px; border-right: 2px solid white; }
 
