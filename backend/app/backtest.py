@@ -4,18 +4,30 @@ from .broker import PaperBroker
 from .config import INTERVAL_SEC
 from .risk import initial_levels, manage_position, position_size
 
+START = 200
 
-def run_backtest(symbol, candles, s, window=250):
+
+def precompute(candles, window=250):
+    """Skor & ATR per candle (tidak bergantung pada pengaturan risiko -> bisa dipakai ulang)."""
+    out = [None] * len(candles)
+    for i in range(START, len(candles)):
+        a = analyze(candles[max(0, i - window + 1):i + 1], None)
+        if a:
+            trend = next(c["score"] for c in a["components"] if c["key"] == "trend")
+            out[i] = (a["score"], a["atr"], trend)
+    return out
+
+
+def run_backtest(symbol, candles, s, window=250, pre=None):
     if len(candles) < 260:
         raise ValueError("Data historis kurang (minimal 260 candle)")
+    pre = pre or precompute(candles, window)
     b = PaperBroker(s.initial_balance, s.fee_rate, s.slippage)
     bar_sec = INTERVAL_SEC.get(s.interval, 300)
     curve, peak, max_dd, last_exit = [], s.initial_balance, 0.0, -10**9
-    start = 200
-    for i in range(start, len(candles)):
+    for i in range(START, len(candles)):
         c = candles[i]
-        a = analyze(candles[max(0, i - window + 1):i + 1], None, s.buy_threshold, s.sell_threshold)
-        atr = a["atr"] if a else 0
+        score, atr, trend = pre[i] if pre[i] else (None, 0, 0)
         pos = b.positions.get(symbol)
         if pos and atr:
             sl_before = pos["sl"]
@@ -30,16 +42,17 @@ def run_backtest(symbol, candles, s, window=250):
                 b.sell(symbol, fill, reason, ts=c["t"], fraction=frac)
             if symbol not in b.positions:
                 last_exit = i
-        if a:
+        if score is not None:
             pos = b.positions.get(symbol)
-            if pos and a["signal"] == "SELL":
-                b.sell(symbol, c["c"], f"Sinyal SELL ({a['score']})", ts=c["t"])
+            if pos and score <= s.sell_threshold:
+                b.sell(symbol, c["c"], f"Sinyal SELL ({score})", ts=c["t"])
                 last_exit = i
-            elif not pos and a["signal"] == "BUY" and i - last_exit >= s.cooldown_bars:
+            elif (not pos and score >= s.buy_threshold and i - last_exit >= s.cooldown_bars
+                  and (not s.trend_filter or trend >= s.trend_min)):
                 eq = b.equity({symbol: c["c"]})
                 qty = position_size(eq, b.cash, c["c"], atr, s)
                 sl, tp1, tp = initial_levels(c["c"], atr, s)
-                b.buy(symbol, c["c"], qty, sl, tp, f"Sinyal BUY ({a['score']})", ts=c["t"], tp1=tp1)
+                b.buy(symbol, c["c"], qty, sl, tp, f"Sinyal BUY ({score})", ts=c["t"], tp1=tp1)
         eq = b.equity({symbol: c["c"]})
         curve.append({"t": c["t"], "v": round(eq, 2)})
         peak = max(peak, eq)
@@ -49,11 +62,11 @@ def run_backtest(symbol, candles, s, window=250):
     final = b.cash
     st = b.stats()
     return {
-        "symbol": symbol, "candles": len(candles) - start,
-        "from": candles[start]["t"], "to": candles[-1]["t"],
+        "symbol": symbol, "candles": len(candles) - START,
+        "from": candles[START]["t"], "to": candles[-1]["t"],
         "initial": s.initial_balance, "final": final,
         "return_pct": (final / s.initial_balance - 1) * 100,
-        "buy_hold_pct": (candles[-1]["c"] / candles[start]["c"] - 1) * 100,
+        "buy_hold_pct": (candles[-1]["c"] / candles[START]["c"] - 1) * 100,
         "max_drawdown_pct": max_dd, **st,
         "equity_curve": curve, "trades": b.trades[-200:],
     }
