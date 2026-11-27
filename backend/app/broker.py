@@ -14,7 +14,7 @@ class PaperBroker:
         self.positions = {}
         self.trades = []
 
-    def buy(self, symbol, price, qty, sl, tp, reason, ts=None):
+    def buy(self, symbol, price, qty, sl, tp, reason, ts=None, tp1=None):
         if symbol in self.positions or qty <= 0:
             return None
         fill = price * (1 + self.slippage)
@@ -28,28 +28,37 @@ class PaperBroker:
         self.cash -= cost + fee
         pos = {
             "symbol": symbol, "qty": qty, "entry": fill, "cost": cost + fee,
-            "sl": sl, "tp": tp, "initial_sl": sl, "highest": fill,
+            "sl": sl, "tp": tp, "tp1": tp1 if tp1 is not None else tp, "tp1_hit": False,
+            "initial_sl": sl, "initial_qty": qty, "highest": fill,
             "opened_at": ts or time.time(), "reason": reason,
         }
         self.positions[symbol] = pos
         return pos
 
-    def sell(self, symbol, price, reason, ts=None):
-        pos = self.positions.pop(symbol, None)
+    def sell(self, symbol, price, reason, ts=None, fraction=1.0):
+        pos = self.positions.get(symbol)
         if not pos:
             return None
+        partial = fraction < 0.999 and pos["qty"] * (1 - fraction) * price >= self.MIN_NOTIONAL
+        qty = pos["qty"] * fraction if partial else pos["qty"]
+        cost = pos["cost"] * (qty / pos["qty"])
         fill = price * (1 - self.slippage)
-        gross = fill * pos["qty"]
+        gross = fill * qty
         fee = gross * self.fee
         net = gross - fee
         self.cash += net
-        pnl = net - pos["cost"]
+        pnl = net - cost
+        if partial:
+            pos["qty"] -= qty
+            pos["cost"] -= cost
+        else:
+            self.positions.pop(symbol, None)
         trade = {
-            "id": uuid.uuid4().hex[:8], "symbol": symbol, "side": "LONG", "qty": pos["qty"],
-            "entry": pos["entry"], "exit": fill, "pnl": pnl, "pnl_pct": pnl / pos["cost"] * 100,
+            "id": uuid.uuid4().hex[:8], "symbol": symbol, "side": "LONG", "qty": qty,
+            "entry": pos["entry"], "exit": fill, "pnl": pnl, "pnl_pct": pnl / cost * 100,
             "opened_at": pos["opened_at"], "closed_at": ts or time.time(),
-            "entry_reason": pos["reason"], "exit_reason": reason,
-            "fees": fee + (pos["cost"] - pos["entry"] * pos["qty"]),
+            "entry_reason": pos["reason"], "exit_reason": reason, "partial": partial,
+            "fees": fee + (cost - pos["entry"] * qty),
         }
         self.trades.append(trade)
         return trade
