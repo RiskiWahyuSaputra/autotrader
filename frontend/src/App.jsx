@@ -233,6 +233,8 @@ const FIELDS = [
     ['buy_threshold', 'Threshold BUY (skor)', 'number'],
     ['sell_threshold', 'Threshold SELL (skor)', 'number'],
     ['cooldown_bars', 'Cooldown setelah trade (candle)', 'number'],
+    ['trend_filter', 'Filter tren (hanya beli saat tren naik)', 'bool'],
+    ['trend_min', 'Skor tren minimal', 'number'],
   ]],
   ['Ambil Untung', [
     ['tp1_atr_mult', 'TP1 untung kecil (x ATR, 0 = off)', 'number'],
