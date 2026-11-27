@@ -187,7 +187,7 @@ class Engine:
 
     def update_settings(self, data):
         old_interval = self.settings.interval
-        if data.get("profile") and data["profile"] != self.settings.profile and len(data) == 1:
+        if set(data) == {"profile"} and data["profile"] in PRESETS:
             self.settings.apply_preset(data["profile"])
         else:
             self.settings.update(data)
