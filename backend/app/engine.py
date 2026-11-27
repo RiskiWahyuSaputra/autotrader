@@ -8,9 +8,9 @@ from dataclasses import asdict
 
 from .analysis import analyze
 from .broker import PaperBroker
-from .config import INTERVAL_SEC, Settings
+from .config import INTERVAL_SEC, PRESETS, Settings
 from .market import MarketData
-from .risk import initial_levels, position_size, trail_stop
+from .risk import initial_levels, manage_position, position_size
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
@@ -117,25 +117,20 @@ class Engine:
 
     def _manage_positions(self, now):
         s = self.settings
+        bar_sec = INTERVAL_SEC.get(s.interval, 300)
         for sym, pos in list(self.broker.positions.items()):
             a = self.analysis.get(sym)
             if not a:
                 continue
             price = a["price"]
-            pos["highest"] = max(pos["highest"], price)
-            if s.trailing:
-                new_sl = trail_stop(pos, a["atr"], s)
-                if new_sl > pos["sl"]:
-                    pos["sl"] = new_sl
-            reason = None
-            if price <= pos["sl"]:
-                reason = "Trailing Stop" if pos["sl"] > pos["initial_sl"] else "Stop Loss"
-            elif price >= pos["tp"]:
-                reason = "Take Profit"
-            elif self.running and a["signal"] == "SELL":
-                reason = f"Sinyal SELL (skor {a['score']})"
-            if reason:
-                self.close_position(sym, reason)
+            pos.setdefault("tp1", pos["tp"])
+            pos.setdefault("tp1_hit", False)
+            pos.setdefault("initial_qty", pos["qty"])
+            for frac, _lvl, reason in manage_position(pos, price, price, price, a["atr"], now, bar_sec, s):
+                if sym in self.broker.positions:
+                    self.close_position(sym, reason, frac)
+            if sym in self.broker.positions and self.running and a["signal"] == "SELL":
+                self.close_position(sym, f"Sinyal SELL (skor {a['score']})")
 
     def _find_entries(self, now):
         s = self.settings
@@ -160,23 +155,25 @@ class Engine:
         s, price = self.settings, a["price"]
         eq = self.broker.equity(self.prices())
         qty = amount_usdt / price if amount_usdt else position_size(eq, self.broker.cash, price, a["atr"], s)
-        sl, tp = initial_levels(price, a["atr"], s)
-        pos = self.broker.buy(sym, price, qty, sl, tp, reason)
+        sl, tp1, tp = initial_levels(price, a["atr"], s)
+        pos = self.broker.buy(sym, price, qty, sl, tp, reason, tp1=tp1)
         if not pos:
             raise ValueError("Order gagal (saldo kurang / di bawah minimum $10)")
         self.last_trade_time[sym] = time.time()
-        self.log(f"🟢 BUY {sym} {pos['qty']:.6g} @ {pos['entry']:.6g} — {reason} | SL {sl:.6g} TP {tp:.6g}", "buy")
+        tp_txt = f"TP1 {tp1:.6g} ({(tp1 / pos['entry'] - 1) * 100:.2f}%) TP {tp:.6g}" if tp1 < tp else f"TP {tp:.6g}"
+        self.log(f"🟢 BUY {sym} {pos['qty']:.6g} @ {pos['entry']:.6g} — {reason} | SL {sl:.6g} {tp_txt}", "buy")
         return pos
 
-    def close_position(self, sym, reason):
+    def close_position(self, sym, reason, fraction=1.0):
         a = self.analysis.get(sym)
         pos = self.broker.positions.get(sym)
         if not pos:
             raise ValueError(f"Tidak ada posisi {sym}")
         price = a["price"] if a else pos["entry"]
-        t = self.broker.sell(sym, price, reason)
+        t = self.broker.sell(sym, price, reason, fraction=fraction)
         self.last_trade_time[sym] = time.time()
-        self.log(f"🔴 SELL {sym} @ {t['exit']:.6g} — {reason} | P&L {t['pnl']:+.2f} USDT ({t['pnl_pct']:+.2f}%)",
+        label = "💰 PARTIAL SELL" if t.get("partial") else "🔴 SELL"
+        self.log(f"{label} {sym} {t['qty']:.6g} @ {t['exit']:.6g} — {reason} | P&L {t['pnl']:+.2f} USDT ({t['pnl_pct']:+.2f}%)",
                  "win" if t["pnl"] > 0 else "loss")
         return t
 
@@ -187,9 +184,12 @@ class Engine:
 
     def update_settings(self, data):
         old_interval = self.settings.interval
-        self.settings.update(data)
+        if data.get("profile") and data["profile"] != self.settings.profile and len(data) == 1:
+            self.settings.apply_preset(data["profile"])
+        else:
+            self.settings.update(data)
         self.broker.fee, self.broker.slippage = self.settings.fee_rate, self.settings.slippage
-        self.log("Pengaturan diperbarui" + (f" (interval {old_interval} → {self.settings.interval})"
+        self.log(f"Pengaturan diperbarui — profil {self.settings.profile}" + (f" (interval {old_interval} → {self.settings.interval})"
                                             if old_interval != self.settings.interval else ""))
         self.save()
         self.wake()
@@ -226,6 +226,7 @@ class Engine:
             "type": "snapshot", "running": self.running, "halted": self.halted,
             "simulated": self.market.simulated, "updated_at": self.updated_at,
             "settings": asdict(s),
+            "presets": {k: v["label"] for k, v in PRESETS.items()},
             "account": {
                 "initial": init, "cash": self.broker.cash, "equity": eq,
                 "pnl": eq - init, "pnl_pct": (eq / init - 1) * 100,
