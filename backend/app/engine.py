@@ -135,8 +135,11 @@ class Engine:
     def _find_entries(self, now):
         s = self.settings
         cooldown = s.cooldown_bars * INTERVAL_SEC.get(s.interval, 300)
+        def trend_ok(a):
+            t = next((c["score"] for c in a["components"] if c["key"] == "trend"), 0)
+            return not s.trend_filter or t >= s.trend_min
         cands = sorted((a for sym, a in self.analysis.items()
-                        if sym in s.symbols and a["signal"] == "BUY" and sym not in self.broker.positions),
+                        if sym in s.symbols and a["signal"] == "BUY" and sym not in self.broker.positions and trend_ok(a)),
                        key=lambda a: -a["score"])
         for a in cands:
             if len(self.broker.positions) >= s.max_open_positions:

@@ -10,9 +10,9 @@ PRESETS = {
     "scalping": {
         "label": "Scalping — untung kecil tapi sering",
         "interval": "5m",
-        "buy_threshold": 25.0, "sell_threshold": -25.0,
+        "buy_threshold": 45.0, "sell_threshold": -45.0, "trend_filter": True,
         "risk_per_trade": 0.0075, "max_position_pct": 0.25, "max_open_positions": 4,
-        "atr_sl_mult": 1.5, "tp1_atr_mult": 1.0, "atr_tp_mult": 2.0,
+        "atr_sl_mult": 2.5, "tp1_atr_mult": 1.0, "atr_tp_mult": 2.0,
         "partial_tp_pct": 0.5, "min_profit_pct": 0.004,
         "break_even": True, "be_trigger": 0.6,
         "trailing": True, "trail_activation": 1.0, "trail_atr_mult": 1.0,
@@ -21,7 +21,7 @@ PRESETS = {
     "swing": {
         "label": "Swing — target besar, jarang trade",
         "interval": "15m",
-        "buy_threshold": 35.0, "sell_threshold": -35.0,
+        "buy_threshold": 35.0, "sell_threshold": -35.0, "trend_filter": True,
         "risk_per_trade": 0.01, "max_position_pct": 0.25, "max_open_positions": 3,
         "atr_sl_mult": 2.0, "tp1_atr_mult": 0.0, "atr_tp_mult": 3.0,
         "partial_tp_pct": 0.0, "min_profit_pct": 0.004,
@@ -42,7 +42,7 @@ class Settings:
     risk_per_trade: float = 0.0075      # % equity dipertaruhkan per trade (jarak ke stop loss)
     max_position_pct: float = 0.25      # nilai posisi maksimum relatif terhadap equity
     max_open_positions: int = 4
-    atr_sl_mult: float = 1.5            # Stop loss = entry - 1.5 x ATR
+    atr_sl_mult: float = 2.5            # Stop loss = entry - 2.5 x ATR
     # Take profit bertingkat
     tp1_atr_mult: float = 1.0           # TP1 (untung kecil) = entry + 1 x ATR
     partial_tp_pct: float = 0.5         # porsi yang dijual di TP1 (0 = jual semua di TP1)
@@ -56,9 +56,11 @@ class Settings:
     max_hold_bars: int = 36             # jual bila posisi > N candle & sudah untung (0 = off)
     daily_loss_limit: float = 0.05      # stop entry baru bila rugi harian > 5%
     cooldown_bars: int = 2
+    trend_filter: bool = True           # hanya BUY bila komponen tren >= trend_min (hindari pasar turun)
+    trend_min: float = 50.0
     # Signal thresholds (skor -100..100)
-    buy_threshold: float = 25.0
-    sell_threshold: float = -25.0
+    buy_threshold: float = 45.0
+    sell_threshold: float = -45.0
     # Execution simulation
     fee_rate: float = 0.001
     slippage: float = 0.0005
